@@ -1,0 +1,30 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.env.*
+.DS_Store
+
+# Local warehouse, landing files and demo output
+.warehouse/
+
+# Terraform state, plans and local variables
+infra/.terraform/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+infra/terraform.tfvars
+*.auto.tfvars
+
+# dbt build output
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
+logs/
+
+# Never commit access keys; assume the roles instead
+credentials*
+*.pem
