@@ -1,0 +1,38 @@
+# dbt project for the synthetic incident pipeline on Amazon Athena (dbt-athena).
+# Connection settings come from environment variables in profiles.yml.
+name: incident_pipeline
+version: "1.0.0"
+config-version: 2
+profile: incident_pipeline
+require-dbt-version: [">=1.10.0", "<2.0.0"]
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+clean-targets: ["target", "logs"]
+
+vars:
+  freshness_hours: 48
+  clock_skew_minutes: 5
+  accepted_severities: [critical, high, medium, low]
+  accepted_statuses: [open, acknowledged, mitigated, resolved]
+
+models:
+  incident_pipeline:
+    +schema: incident_analytics
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table
+      +table_type: hive
+      +format: parquet
+      +write_compression: snappy
+      # High-availability swap: the new snapshot is written to a new S3 location
+      # and the Glue table is switched to it, so readers never see a missing table.
+      +ha: true
+
+data_tests:
+  incident_pipeline:
+    # Failing rows are kept as tables in incident_assertions for diagnosis.
+    +store_failures: true
+    +schema: incident_assertions

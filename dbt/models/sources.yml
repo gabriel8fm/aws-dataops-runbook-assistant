@@ -1,0 +1,20 @@
+version: 2
+
+sources:
+  - name: incident_raw
+    schema: incident_raw
+    description: >
+      Raw landing table created by Terraform (infra/) over
+      s3://<data bucket>/raw/incident_events/. pipeline.py load writes one
+      JSONL object per batch_date partition; partition projection resolves the
+      partitions, so no crawler or MSCK REPAIR is needed.
+    tables:
+      - name: incident_events
+        description: Synthetic incident lifecycle events, one partition per delivery date.
+        columns:
+          - name: event_id
+            description: Stable event key.
+          - name: event_ts
+            description: ISO 8601 string in raw; typed in base_incident_events.
+          - name: batch_date
+            description: Partition key (delivery date), taken from the S3 path.

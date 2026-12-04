@@ -1,0 +1,18 @@
+version: 2
+
+models:
+  - name: base_incident_events
+    description: Typed view over the raw table, one row per raw row. Quality tests read it.
+  - name: stg_incident_events
+    description: >
+      Typed events with exact redeliveries collapsed. Conflicting payloads for
+      one event_id stay visible so assert_event_id_unique can catch them.
+    columns:
+      - name: event_id
+        description: Stable event key.
+      - name: first_batch_date
+        description: First delivery partition that carried the event.
+      - name: last_batch_date
+        description: Latest delivery partition that carried the event.
+      - name: delivery_count
+        description: How many times the same payload was delivered (at-least-once delivery).
