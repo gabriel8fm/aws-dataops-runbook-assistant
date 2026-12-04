@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python tests and offline demo (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Offline unit tests (standard library only)
+        run: python -m unittest discover -s tests -v
+      - name: Runbook retrieval evaluation
+        run: python runbook.py evaluate
+      - name: Offline pipeline demo (normal run, rerun, late event, quality failure, reprocess)
+        run: python pipeline.py demo
+      - name: Install boto3, dbt-core and dbt-athena
+        run: pip install -r requirements-aws.txt
+      - name: dbt parse (no AWS connection)
+        env:
+          RUNBOOK_DATA_BUCKET: ci-data
+          ATHENA_RESULTS_BUCKET: ci-results
+          AWS_REGION: us-east-1
+        run: dbt parse --project-dir dbt --profiles-dir dbt
+      - name: AWS contract tests (botocore stubs) and dbt graph tests
+        run: python -m unittest tests.test_aws_contract tests.test_dbt_graph -v
+
+  terraform:
+    name: Terraform fmt, validate, tflint and mocked plan tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.15.5
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+      # Mocked AWS provider: plans the whole graph and checks the scan ceiling,
+      # partition projection and least-privilege policies with no credentials.
+      - name: terraform test (mock provider, no AWS access)
+        run: terraform test
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: v0.61.0
+      - run: tflint --init
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: tflint --recursive --config "$PWD/.tflint.hcl"
