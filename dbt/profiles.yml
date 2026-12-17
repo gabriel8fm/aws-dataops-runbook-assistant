@@ -1,0 +1,18 @@
+# No credentials here. dbt-athena uses the standard AWS credential chain
+# (AWS_PROFILE, SSO, or an assumed role). Export the variables printed by
+# `terraform output -raw env_exports` before running dbt.
+incident_pipeline:
+  target: aws
+  outputs:
+    aws:
+      type: athena
+      region_name: "{{ env_var('AWS_REGION', 'us-east-1') }}"
+      database: awsdatacatalog
+      schema: incident_analytics
+      work_group: "{{ env_var('ATHENA_WORKGROUP', 'incident-pipeline') }}"
+      # The workgroup enforces its own result location; this value is a fallback.
+      s3_staging_dir: "s3://{{ env_var('ATHENA_RESULTS_BUCKET') }}/pipeline/"
+      s3_data_dir: "s3://{{ env_var('RUNBOOK_DATA_BUCKET') }}/dbt/"
+      s3_data_naming: schema_table_unique
+      threads: 4
+      num_retries: 1

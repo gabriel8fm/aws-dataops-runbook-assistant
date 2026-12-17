@@ -1,0 +1,36 @@
+version: 2
+
+models:
+  - name: incidents_validated
+    description: >
+      Current state of each incident. Rebuilt only when every upstream quality
+      test passes, so a failed batch leaves the last good snapshot in place.
+    columns:
+      - name: incident_id
+        description: Stable incident key (INC-YYYYMMDD-NNN).
+        data_tests: [unique, not_null]
+      - name: service
+        description: Owning service.
+        data_tests: [not_null]
+      - name: severity
+        description: critical, high, medium or low (latest event).
+        data_tests: [not_null]
+      - name: status
+        description: Latest lifecycle status.
+        data_tests: [not_null]
+      - name: summary
+        description: Synthetic symptom text used for runbook retrieval.
+      - name: opened_at
+        description: First event time (UTC).
+        data_tests: [not_null]
+      - name: last_event_ts
+        description: Latest event time, including late arrivals.
+        data_tests: [not_null]
+      - name: is_open
+        description: True until a resolved event arrives.
+      - name: event_count
+        description: Distinct lifecycle events seen.
+      - name: last_batch_date
+        description: Latest delivery partition that touched the incident.
+      - name: validated_at
+        description: When this snapshot was built (UTC).
