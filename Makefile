@@ -3,7 +3,7 @@ PYTHON ?= python3
 VENV   ?= .venv
 DBT_ENV = RUNBOOK_DATA_BUCKET=ci-data ATHENA_RESULTS_BUCKET=ci-results AWS_REGION=us-east-1
 
-.PHONY: test test-python demo evaluate venv contract dbt-parse tf-test check aws-smoke
+.PHONY: test test-python demo evaluate venv contract dbt-parse tf-test emulator-test check aws-smoke
 
 test: test-python demo evaluate        ## Standard library only (Python 3.11+)
 
@@ -31,7 +31,10 @@ tf-test:                               ## fmt, validate, tflint and mocked-provi
 	  && terraform validate && terraform test
 	cd infra && tflint --init && tflint --recursive --config "$$PWD/.tflint.hcl"
 
-check: test contract tf-test           ## Everything CI runs
+emulator-test:                         ## Docker: apply, verify and destroy against moto (no AWS account)
+	PYTHON="$(abspath $(VENV))/bin/python" ./scripts/emulator_test.sh
+
+check: test contract tf-test emulator-test  ## Everything CI runs
 
 aws-smoke:                             ## Real AWS run; read README "AWS mode" first
 	./scripts/aws_smoke_test.sh

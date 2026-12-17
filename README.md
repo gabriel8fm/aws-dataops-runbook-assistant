@@ -19,8 +19,9 @@ Both share the generator, the local warehouse and the assistant.
 - **Infrastructure and CI.** Terraform defines the AWS resources with
   `terraform-aws-modules` registry modules plus one small local module. GitHub
   Actions runs the Python tests, stubbed AWS contract tests, `dbt parse` with
-  graph checks, and `terraform test` with a mocked provider, all without AWS
-  credentials.
+  graph checks, `terraform test` with a mocked provider, and a full
+  `terraform apply`, loader, assistant and `destroy` cycle against an AWS API
+  emulator (moto over TLS), all without AWS credentials.
 
 All incidents, services and runbooks are fictional. The repository holds no
 credentials, Terraform state or customer data. Text, examples and answers use
@@ -82,11 +83,13 @@ schema/incident_events.json Raw schema shared by Python and Terraform
 dbt/                        dbt project (sources, staging, marts, singular tests)
 infra/                      Terraform: S3 buckets, Glue catalog, Athena workgroups, IAM roles
 infra/tests/                terraform test with a mocked AWS provider
+scripts/emulator_test.sh    Apply, verify, load, query and destroy against moto (Docker)
+scripts/emulator_checks.py  Checks the emulator run makes through the AWS APIs
 scripts/aws_smoke_test.sh   End-to-end run against a real account
 data/runbooks.json          Six fictional runbooks
 data/samples/               Batch with intentional faults
 docs/operations.md          Diagnose failures and reprocess batches
-Makefile                    test, contract, tf-test, check, aws-smoke
+Makefile                    test, contract, tf-test, emulator-test, check, aws-smoke
 ```
 
 ## Event schema
@@ -126,9 +129,10 @@ with its latest status, lifecycle timestamps, `event_count` and
 | 1. Offline | `make test` | Python 3.11+, nothing else | Pipeline logic, checks, idempotency, late events, the assistant, the retrieval evaluation and the full demo scenario |
 | 2. Contracts | `make venv contract` (add `PYTHON=python3.13` if your default Python is newer) | Python 3.11 to 3.13 with `requirements-aws.txt` | S3 and Athena request shapes (botocore stubs validate them against the AWS API models), `dbt parse`, and the dbt graph that gates `incidents_validated` |
 | 3. Infrastructure | `make tf-test` | Terraform 1.7+, tflint | `fmt`, `validate`, tflint, and plan-time tests with a mocked provider: scan ceiling, partition projection, least-privilege policies |
-| 4. Real AWS | `make aws-smoke` | An AWS account, `terraform apply`, two role profiles | The same five scenarios against S3, Glue and Athena. Billable. See [AWS mode](#aws-mode) |
+| 4. AWS API emulator | `make venv emulator-test` | Docker, Terraform 1.7+, the virtual environment from level 2 | `terraform apply` of the real configuration, no drift on a second plan, the created resources read back through the AWS APIs, the S3 loader (overwrite, stray-object cleanup, object versions), the Athena assistant path, and a clean `terraform destroy`. See [Emulator run](#emulator-run) |
+| 5. Real AWS | `make aws-smoke` | An AWS account, `terraform apply`, two role profiles | The same five scenarios against S3, Glue and Athena, including `dbt build` and IAM enforcement. Billable. See [AWS mode](#aws-mode) |
 
-`make check` runs levels 1 to 3, the same as CI. Level 4 has not been run yet
+`make check` runs levels 1 to 4, the same as CI. Level 5 has not been run yet
 (see [Test coverage](#test-coverage)).
 
 ## Local mode
@@ -258,7 +262,9 @@ validated count as before the faulty load. Running it twice changes nothing.
 
 ## AWS mode
 
-Nothing in this section has been run against a real AWS account yet (see
+The Terraform apply and destroy, the loader and the assistant's Athena calls
+run in CI against an AWS API emulator ([Emulator run](#emulator-run)). Nothing
+in this section has been run against a real AWS account yet (see
 [Test coverage](#test-coverage)). Apply creates billable resources. At demo size
 (a few hundred rows, a few KB per partition), S3 storage and Athena scans should
 cost cents, but that has not been measured.
@@ -367,6 +373,42 @@ deleted. dbt creates its views and tables in the Glue databases; Terraform
 deletes those databases and the tables in them. Delete `infra/terraform.tfstate*`
 locally afterward. Those files are gitignored.
 
+## Emulator run
+
+`make emulator-test` ([scripts/emulator_test.sh](scripts/emulator_test.sh))
+starts [moto](https://github.com/getmoto/moto) in Docker with a throwaway TLS
+certificate, points every AWS endpoint at it, and uses dummy credentials, so no
+request can reach a real account. It copies `infra/`, adds one override file
+with the emulator endpoints, and then:
+
+1. Runs `terraform apply` (23 resources) and a second plan that must show no
+   changes.
+2. Reads the resources back through the Glue, Athena, S3 and IAM APIs: the raw
+   table columns match `schema/incident_events.json`, partition projection,
+   the enforced 100 MiB scan ceiling, engine version 3, SSE-S3, blocked public
+   access, versioning, lifecycle rules, and roles with one policy each and no
+   IAM users.
+3. Loads 14 partitions with `pipeline.py load --backend aws`, adds a stray file
+   to one partition, and reloads it: same key, same rows, a new object version,
+   the stray file removed, and the previous version kept for rollback.
+4. Seeds Athena results from the local demo warehouse and runs
+   `runbook.py incidents --warehouse athena`: the answer cites
+   `athena:incident_analytics.incidents_validated`, recommends the same runbook
+   as local mode, and runs two read-only queries in the `incident-assistant`
+   workgroup.
+5. Runs `terraform destroy` and checks that no bucket, database or role is left.
+
+The emulator is not AWS. These gaps are handled in the script and listed in its
+header:
+
+| Emulator limit | Effect on the run |
+| --- | --- |
+| Moto does not set the `aws:SecureTransport` and `s3:TlsVersion` condition keys, so the TLS-only bucket statements deny every request | The override turns off only those two statements. The run confirmed that they are attached and enforced |
+| Moto does not execute SQL | Athena results are seeded. Query semantics and `dbt build` are covered by levels 1 and 2 and need level 5 |
+| Moto does not enforce IAM policies by default | Least privilege is covered by `terraform test` (level 3) and needs level 5 |
+| Moto does not return bucket tags read through S3 Control (AWS provider 6.x) | The drift check ignores tag-only changes on S3 buckets |
+| Moto fails to delete a key with a delete marker after versioning is suspended | The script removes delete markers before `destroy`. `force_destroy` still empties every partition |
+
 ## Test coverage
 
 | What | Command | Where it ran |
@@ -380,16 +422,18 @@ locally afterward. Those files are gitignored.
 | Retrieval evaluation (15 questions) | `python3 runbook.py evaluate` | Local and CI |
 | End-to-end offline scenario | `python3 pipeline.py demo` | Local and CI |
 | Terraform | `fmt -check`, `init -backend=false`, `validate`, `terraform test` (mocked provider, 5 runs), `tflint` | Local and CI |
+| Terraform apply, drift, destroy; resources through the AWS APIs; S3 loader; Athena assistant path | `make emulator-test` (43 checks) | Local and CI, **moto** emulator over TLS |
 
-The contract tests check request shape only. They do not prove S3 or Athena
-behavior. These steps need an AWS account and have **not** been run:
+The contract tests check request shape, and the emulator run checks that the
+AWS APIs accept the Terraform configuration and the loader. Neither proves
+Athena SQL, dbt-athena or IAM behavior. These steps need an AWS account and
+have **not** been run:
 
-- `terraform plan` with real credentials, and `terraform apply`
-- Real partition overwrites in S3, and Athena partition counts after a rerun
+- `terraform apply` and `destroy` with real credentials
+- Athena partition counts after a rerun, on real data
 - `dbt build` on Athena, including failing tests that skip `incidents_validated`
-- `runbook.py incidents --warehouse athena` with the reader role
+- `runbook.py incidents --warehouse athena` with the reader role, on real data
 - The IAM policies against real dbt-athena calls (they may need a missing action)
-- `terraform destroy`
 
 ## Optional local generation (Ollama)
 

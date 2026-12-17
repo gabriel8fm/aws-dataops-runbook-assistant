@@ -62,3 +62,24 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - run: tflint --recursive --config "$PWD/.tflint.hcl"
+
+  emulator:
+    name: Terraform apply, AWS API checks and destroy on an emulator (moto)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.15.5
+          terraform_wrapper: false
+      - name: Install boto3, dbt-core and dbt-athena
+        run: pip install -r requirements-aws.txt
+      # Docker runs moto over TLS on localhost. Every AWS endpoint points at it
+      # and the credentials are dummies, so nothing reaches a real account.
+      - name: Apply, verify through the AWS APIs, load S3, query Athena, destroy
+        run: ./scripts/emulator_test.sh
+        env:
+          PYTHON: python
